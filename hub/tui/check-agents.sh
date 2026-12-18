@@ -6,7 +6,7 @@
 #
 # 状态含义:
 #   ✓  ok        命令存在,且凭据齐备
-#   ⚠  needkey   命令存在,但缺凭据
+#   ○  needkey   本体已装,但这台机器上还没配 API(进去后自己配)
 #   ✗  missing   命令不存在
 #   ─  skip      无需检查(check_cmd 为空)
 #
@@ -113,7 +113,7 @@ mark_of() {
     case "$1" in
         ok)        printf '✓' ;;
         installed) printf '●' ;;
-        needkey)   printf '⚠' ;;
+        needkey)   printf '○' ;;
         missing)   printf '✗' ;;
         *)         printf '─' ;;
     esac
@@ -122,7 +122,7 @@ label_of() {
     case "$1" in
         ok)        printf '就绪' ;;
         installed) printf '已安装' ;;
-        needkey)   printf '缺 Key' ;;
+        needkey)   printf '缺 API' ;;
         missing)   printf '未安装' ;;
         *)         printf '无需检查' ;;
     esac

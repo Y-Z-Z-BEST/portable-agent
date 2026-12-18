@@ -26,13 +26,13 @@
 #   check_cmd 为 -                            → ·  无需检查(如 Bash)
 #   命令不存在                                 → ✗  未安装
 #   命令存在,key_env 或 key_file 任一满足       → ✓  就绪
-#   命令存在,声明了凭据但都不满足               → ⚠  缺 Key
+#   命令存在,声明了凭据但都没配                 → ○  缺 API
 #   命令存在,但没声明任何凭据可查               → ●  已安装(未验证登录)
 #
 #   最后一条是刻意的:大部分 agent 装完还要跑一次登录才真能用,
 #   把「命令存在」说成「就绪」是撒谎,所以单独给一个状态。
 #
-# 清单顺序不代表菜单顺序 —— TUI 会按状态排序(就绪 → 已安装 → 缺 Key →
+# 清单顺序不代表菜单顺序 —— TUI 会按状态排序(就绪 → 已安装 → 缺 API →
 # 无需检查 → 未安装),装好的排前面。
 #
 # ── 为什么只有 8 个 ─────────────────────────────────────────────────
@@ -48,12 +48,11 @@
 #
 # 当前 8 个的命令名来源:npm registry 的 bin 字段实测(2026-10-18)。
 # ═════════════════════════════════════════════════════════════════════
-opencode	OpenCode	开源 · 可自配模型	opencode	opencode	-	~/.local/share/opencode/auth.json
-dsh	DSH	DeepSeek Harness 网页端	!bash "$AGENTBOX_HUB/bin/dsh.sh"	!bash "$AGENTBOX_HUB/bin/dsh.sh" --probe	-	-
-claude	Claude Code	Anthropic 官方	claude	claude	ANTHROPIC_API_KEY	~/.claude/.credentials.json
-codex	Codex CLI	OpenAI 官方	codex	codex	OPENAI_API_KEY	~/.codex/auth.json
-gemini	Gemini CLI	Google 官方	gemini	gemini	GEMINI_API_KEY	~/.gemini/oauth_creds.json
-qwen	Qwen Code	通义千问 · 国产	qwen	qwen	-	~/.qwen/oauth_creds.json
-copilot	Copilot CLI	GitHub 官方	copilot	copilot	-	-
-aider	Aider	老牌开源 · git 友好	aider	aider	-	-
-bash	Bash	纯终端 · 不启动 agent	bash -l	-	-	-
+opencode	OpenCode	开源 · 可自配模型|Open source · BYO model	opencode	opencode	-	~/.local/share/opencode/auth.json
+dsh	DSH	DeepSeek Harness 网页端|DeepSeek Harness web	!bash "$AGENTBOX_HUB/bin/dsh.sh"	!bash "$AGENTBOX_HUB/bin/dsh.sh" --probe	-	-
+claude	Claude Code	Anthropic 官方|Anthropic official	claude	claude	ANTHROPIC_API_KEY	~/.claude/.credentials.json
+codex	Codex CLI	OpenAI 官方|OpenAI official	codex	codex	OPENAI_API_KEY	~/.codex/auth.json
+gemini	Gemini CLI	Google 官方|Google official	gemini	gemini	GEMINI_API_KEY	~/.gemini/oauth_creds.json
+qwen	Qwen Code	通义千问 · 国产|Qwen · from Alibaba	qwen	qwen	-	~/.qwen/oauth_creds.json
+copilot	Copilot CLI	GitHub 官方|GitHub official	copilot	copilot	-	-
+bash	Bash	纯终端 · 不启动 agent|Plain shell · no agent	bash -l	-	-	-

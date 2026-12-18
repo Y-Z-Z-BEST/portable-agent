@@ -25,8 +25,8 @@
 ## 快速开始
 
 ```bat
-git clone https://github.com/Y-Z-Z-BEST/YZZ.git
-cd YZZ
+git clone https://github.com/Y-Z-Z-BEST/portable-agent.git
+cd portable-agent
 rem 1) 按「补齐运行时」放好 runtime\node 与 runtime\git
 rem 2) 双击 start.cmd
 ```
@@ -47,11 +47,26 @@ rem 2) 双击 start.cmd
 | `hub/tui/check-agents.sh` | 状态探测；支持 `!` 前缀的自定义探测命令（退出码 0 = 就绪） |
 | `hub/tui/logo/` | `Y` 块字与 `YZZ` 字标（几何生成，不依赖字体） |
 | `hub/bin/dsh.sh` | 运行时定位 DeepSeek Harness CLI（`$DSH_BIN` → `dsh.path` → PATH → 常见安装根 → 包内 `dsh/`） |
+| `hub/bin/install-agents.sh` | 一键把 agent **本体**装进盘内 `npm-global\`（用盘内 node/npm，不必在宿主机装任何东西） |
 | `hub/bin/wipe-creds.sh` | 按白名单擦凭据、保留配置 |
 | `hub/README.md` | TUI 完整说明 + 键位 + 自检 + 24 条踩坑复盘（locale 宽度、子 shell 风暴、缩放、ANSI 重绘等） |
 | `docs/screenshot.png` | 上面那张截图 |
 
-**不进仓库的**（`.gitignore`）：`runtime/`（487 MB 的 PortableGit + Node）、`npm-global/`（agent 实体）、`dsh/`（便携版 DSH 的 App 与数据，体积大且含会话）、`home/`（伪装用户目录，**登录态凭据在这里**）、`temp/` `logs/` `workspace/`。
+**不进仓库的**（`.gitignore`）：`runtime/`（PortableGit + Node + Python，约 1.1 GB）、`npm-global/`（agent 本体，装了 6 个约 2.1 GB）、`dsh/`（便携版 DSH 的 App 与数据，约 3.5 GB 且含会话）、`home/`（伪装用户目录，**登录态凭据在这里**）、`temp/` `logs/` `workspace/`。
+
+## 盘上部署（当前实际状态）
+
+一块 **111.8 GB 的 USB 移动硬盘**上的 `yzz\` 目录，合计 **约 6.3 GB / 9.3 万文件**：
+
+| 目录 | 体积 | 内容 |
+| --- | ---: | --- |
+| `runtime\` | 487 MB | PortableGit 2.56.0.2（392 MB）+ Node v22.23.2 / npm 10.9.8（95 MB） |
+| `npm-global\` | 2.1 GB | **6 个 agent 本体**：claude / codex / qwen / copilot / opencode / gemini |
+| `dsh\` | 3.5 GB | 便携版 DeepSeek Harness（`dsh.sh` 的「包内 dsh/」分支会用上） |
+| `hub\` `docs\` | <1 MB | 启动器本身 |
+
+7 个 agent（6 个 npm 装的 + 包内便携 DSH）的**本体全部在盘里**，插到任意 Windows 上双击 `start.cmd` 就能直接跑；
+○ 缺 API 只表示「这台机器上还没配 API」——**不是打不开**：本体已经在盘里，选中按 Enter 就直接进，agent 自己会引导你登录/填 key（各家都有免费额度）。凭据按设计不带走，所以换电脑后第一次用需要配一次 API。
 
 ## 补齐运行时
 
@@ -59,13 +74,25 @@ rem 2) 双击 start.cmd
 YZZ\
 ├─ runtime\git\bin\bash.exe      ← PortableGit 2.56.0.2-64bit（解压后约 392 MB）
 ├─ runtime\node\node.exe         ← Node v22.23.2 win-x64（zip 约 34 MB）
-├─ npm-global\                   ← npm -g 装出来的 agent
+├─ npm-global\                   ← agent 本体（claude/codex/qwen/copilot/opencode/gemini）
 └─ dsh\                          ← 可选：便携版 DeepSeek Harness 的 App\ 与 data\
 ```
 
 `start.cmd` 启动时会检查 `runtime\git\bin\bash.exe`，缺失直接报错退出并打印期望结构。
 
-### 安装 agent
+### 安装 agent（本体装进盘里）
+
+**一条命令装齐**（用盘内 node/npm，只往盘里写）：
+
+```bash
+bash hub/bin/install-agents.sh
+# 或只补装某几个：
+bash hub/bin/install-agents.sh @github/copilot opencode-ai
+```
+
+脚本会自己把 `PATH` / `npm_config_prefix` / `HOME` 全指到盘内，装完逐个跑 `--version` 验证。
+
+手工等价做法：
 
 ```bat
 rem 先让 start.cmd 把环境准备好：设 PA_NO_TUI=1 启动，拿到盘符后另开窗口
@@ -73,7 +100,18 @@ set npm_config_prefix=Q:\npm-global
 Q:\runtime\node\npm.cmd install -g @google/gemini-cli
 ```
 
-实测：gemini-cli 0.64.0（约 106 MB）装进 `npm-global\` 后从 `Q:` 启动正常，配置落在 `Q:\home\.gemini\`，主机零污染。
+**实测（全部从盘内 `Q:\npm-global` 启动，版本号为 `--version` 实际输出）**：
+
+| agent | 版本 | 体积 |
+| --- | --- | ---: |
+| Claude Code | 2.1.310 | ~ |
+| Codex CLI | codex-cli 0.164.0 | ~ |
+| Qwen Code | 0.26.1 | ~ |
+| Copilot CLI | 1.0.103 | ~ |
+| OpenCode | 1.19.4 | ~ |
+| Gemini CLI | 0.64.0 | ~ |
+
+6 个合计 **2.1 GB**，配置与登录态都落在盘内 `home\`（如 `Q:\home\.gemini\`），宿主机零污染。
 
 > `npm` 在 Windows 上把 `.cmd` 垫片**直接写进 prefix 目录**（不是 `prefix\bin\`），所以 `npm-global` 本身必须在 PATH 上；垫片内部是 `%~dp0` 相对路径，换盘符照样能用。
 
@@ -86,7 +124,19 @@ Q:\runtime\node\npm.cmd install -g @google/gemini-cli
 | `KEEP_CREDS=1` | 本次不擦凭据（自己机器上调试时用） |
 | `PA_NO_TUI=1` | 只准备环境并打印各变量实际值，不进 TUI（排查用） |
 
-菜单键位：`↑↓`/`jk` 移动，`Home`/`End`/`PgUp`/`PgDn` 跳转，`Enter` 启动，`r` 重新探测状态，`?` 打开帮助，`q`/`Esc` 退出。装完新 agent 按 `r` 即可，不用重启启动器。
+菜单键位：`↑↓`/`jk` 移动，`Home`/`End`/`PgUp`/`PgDn` 跳转，`Enter` 启动，`r` 重新探测状态，`?` 打开帮助，`l` 切换中英文，`q`/`Esc` 退出。装完新 agent 按 `r` 即可，不用重启启动器。
+
+### 界面语言（默认中文）
+
+菜单里按 `l` 就在中文/英文之间切换，**选择会存进盘内 `home\.yzz-lang`**，跟着盘走 ——
+换台电脑插上还是你上次选的语言。也可以不按键、用环境变量直接指定启动语言：
+
+```bat
+set YZZ_LANG=en && start.cmd
+```
+
+两种语言都跑过版面自检（`hub/tui/selftest.sh` 会各验一遍）：英文状态词更宽
+（`Ready` 5 / `Installed` 9 / `Missing` 7），右对齐和页脚降级链在英文下同样不越界。
 
 进程被强杀导致盘符残留时，运行 `cleanup-drive.cmd` 立即清除。虚拟盘不占空间、不是新分区、不修改磁盘内容，注销即消失。
 
@@ -100,7 +150,7 @@ Q:\runtime\node\npm.cmd install -g @google/gemini-cli
 ## 已知限制
 
 - **裸 `conhost` 现在能正常渲染**：历史上说的「conhost 下框宽不足、底边框碎裂」是假的，真因是非登录 bash 拿不到 UTF-8 locale，导致列宽按**字节**计算（详见 `hub/README.md` 第 16 条）。已修，并有 `hub/tui/selftest.sh` 守着。`start.cmd` 检测到 `wt.exe` 仍会转交（WT 的字体更全、体验更好）。
-- **字形回退**：裸 conhost 的默认字体没有 `❯`、`⚠`、`✗`，会退化成 `>`、`△`、`x`。都是 1 列宽，版面不受影响。
+- **字形回退**：裸 conhost 的默认字体没有 `›`、`○`、`✗` 这些字形时会走回退字体，字形变了但都是 1 列宽，版面不受影响。
 - **窗口缩放后约 1 秒内自动重排**：Windows 控制台不可靠地送 SIGWINCH，所以改成空闲轮询终端尺寸。
 - 便携 Node / PortableGit 的版本是文档里的约定，不写进脚本；升级运行时请同步更新本 README。
 - 仅支持 Windows（依赖 `subst`、`cmd.exe`、`%~dp0` 语义）。Linux / macOS 上没有等价需求，直接用系统的包管理器即可。

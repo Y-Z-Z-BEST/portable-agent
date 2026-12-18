@@ -123,6 +123,11 @@ run_agent() {
             return 1
         fi
         restore_term
+        # ⚠ 关键一步:TUI 在 raw / 正常模式之间来回切过很多次(每次按键都可能
+        #   改 termios),MSYS 的 pty 会残留个别标志位(实测:echo/icrnl 正常,
+        #   但 crossterm 类的 Rust 程序仍判定"终端不可用"→ 静默 exit 0)。
+        #   stty sane 把 termios 拉回标准状态再做 exec,实测能救回 codex。
+        stty sane 2>/dev/null || true
         clear
         printf '%sLaunching %s%s in %s%s\n\n' "$C_ACC" "$id" "$C_RST" "$PWD" "$C_RST"
         "${argv[@]}"

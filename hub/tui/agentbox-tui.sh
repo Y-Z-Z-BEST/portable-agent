@@ -69,6 +69,69 @@ LIST="${AGENTBOX_AGENTS:-$SELF_DIR/agents.tsv}"
 CHECK="$SELF_DIR/check-agents.sh"
 [[ -r "$LIST" ]] || LIST="$SELF_DIR/tools/agents.tsv"
 
+# ── 界面语言(默认中文,`l` 键切换)──────────────────────────────────
+# 优先级:环境变量 $YZZ_LANG > 上次的选择(盘内 home 里的 .yzz-lang)> 默认 zh。
+# 为什么把选择存到 $HOME:启动器已经把 HOME 指到盘内 home\,而 home/ 被
+# .gitignore 忽略 —— 既能跟着盘走(换电脑还是你上次选的语言),又不进仓库。
+# HOME 不可写时只对本次会话生效,不影响启动。
+_yzz_lc() {
+    case "$1" in
+        en|EN|en_*|en-*|En) printf 'en' ;;
+        zh|ZH|zh_*|zh-*|Zh|cn|CN) printf 'zh' ;;
+        *) printf '' ;;
+    esac
+}
+LANG_FILE="${HOME:-$SELF_DIR}/.yzz-lang"
+LANG_CUR="$(_yzz_lc "${YZZ_LANG:-}")"
+if [[ -z "$LANG_CUR" && -r "$LANG_FILE" ]]; then
+    LANG_CUR="$(_yzz_lc "$(head -c 16 "$LANG_FILE" 2>/dev/null | tr -d '[:space:]')")"
+fi
+[[ -z "$LANG_CUR" ]] && LANG_CUR='zh'
+unset -f _yzz_lc
+
+# ── 文案表(两种语言各一份,零 fork 查表)──────────────────────────────
+# 规则:agent 名字是产品名,不翻译;状态词要控制显示宽度(状态列是右对齐的),
+# 所以英文取短词 —— 'Ready'(5) / 'Installed'(9) / 'No API'(6) / 'Missing'(7)。
+declare -A MSG_ZH MSG_EN
+_msg_init() {
+    MSG_ZH[ok]='就绪';         MSG_EN[ok]='Ready'
+    MSG_ZH[installed]='已安装'; MSG_EN[installed]='Installed'
+    MSG_ZH[needkey]='缺 API';   MSG_EN[needkey]='No API'
+    MSG_ZH[missing]='未安装';   MSG_EN[missing]='Missing'
+    MSG_ZH[skip]='—';          MSG_EN[skip]='—'
+
+    MSG_ZH[key_sel]='选择';     MSG_EN[key_sel]='select'
+    MSG_ZH[key_enter]='进入';   MSG_EN[key_enter]='launch'
+    MSG_ZH[key_refresh]='刷新'; MSG_EN[key_refresh]='refresh'
+    MSG_ZH[key_help]='帮助';    MSG_EN[key_help]='help'
+    MSG_ZH[key_quit]='退出';    MSG_EN[key_quit]='quit'
+    MSG_ZH[key_lang]='语言';    MSG_EN[key_lang]='lang'
+
+    # 「缺 API」提醒:说清「这一下按下去就能进」
+    MSG_ZH[hint_noapi]='未配 API · 按 Enter 直接进'
+    MSG_EN[hint_noapi]='No API · Enter still runs it'
+}
+_msg_init
+
+# 取一条文案到全局 _T(不 echo,避免每条一次子 shell)
+_T=''
+_t() { if [[ "$LANG_CUR" == 'en' ]]; then _T="${MSG_EN[$1]:-${MSG_ZH[$1]:-}}"; else _T="${MSG_ZH[$1]:-}"; fi; }
+
+# 状态词的显示宽度(行内右对齐要用,不能现算)
+_state_label_w() {
+    if [[ "$LANG_CUR" == 'en' ]]; then
+        case "$1" in
+            ok) _LW=5 ;; installed) _LW=9 ;; needkey) _LW=6 ;;
+            missing) _LW=7 ;; *) _LW=1 ;;
+        esac
+    else
+        case "$1" in
+            ok) _LW=4 ;; installed) _LW=6 ;; needkey) _LW=6 ;;
+            missing) _LW=6 ;; *) _LW=1 ;;
+        esac
+    fi
+}
+
 # ── 配色 ────────────────────────────────────────────────────────────
 # 品牌色:紫 #af5fff → 256 色 135;强调黄 #f2f200 → 226
 #
@@ -87,7 +150,7 @@ if [[ -t 2 ]] && [[ "${TERM:-dumb}" != "dumb" ]] && command -v tput >/dev/null 2
     C_DIM=$'\e[38;5;238m'    # 分隔线
     C_OK=$'\e[38;5;78m'      # 就绪(绿)
     C_INST=$'\e[38;5;110m'   # 已安装但未验证登录(浅蓝)—— 和「就绪」区分开
-    C_WARN=$'\e[38;5;220m'   # 缺 Key(黄)
+    C_WARN=$'\e[38;5;220m'   # 缺 API(黄,提醒而非错误)
     C_BAD=$'\e[38;5;203m'    # 未安装(红)
     C_SEL=$'\e[48;5;236m\e[38;5;255m'   # 选中:深底亮字(与暗色终端和谐)
     C_HIDE=$'\e[?25l'; C_SHOW=$'\e[?25h'
@@ -198,7 +261,7 @@ disp_w() { local s="$1"; wc -L <<< "$s"; }
 #   终端里默认按窄字符处理的还有整套制表和方块字符(█▀▄▐─│├┤╭╮╰╯…),
 #   它们也是非 ASCII 却只占 1 列,同样要扣。下面的列表是穷举过的,
 #   加新的装饰字符时记得同步补进来。
-_DW_NARROW=('·' '—' '✓' '✗' '●' '⚠' '❯' '›' '◆' '▐'
+_DW_NARROW=('·' '—' '✓' '✗' '●' '○' '⚠' '❯' '›' '◆' '▐'
             '█' '▀' '▄' '▌' '▍' '▎' '░' '▒' '▓'
             '─' '━' '│' '┃' '├' '┤' '┬' '┴' '┼'
             '╭' '╮' '╰' '╯' '↑' '↓' '→' '←')
@@ -272,6 +335,7 @@ load_agents() {
     # ⚠ 必须先把旧数组清空:`r` 刷新会再次调用本函数,数组是 +=' 追加的,
     #   不清就变成「9 项 → 18 项」的重复菜单(实测:按一次 r,列表翻倍)。
     IDS=(); NAMES=(); DESCS=(); STATES=(); NAME_W=(); DESC_W=()
+DESC_ZH=(); DESC_EN=()
 
     local statuses=""
     [[ -r "$CHECK" ]] && statuses="$(bash "$CHECK" --tsv 2>/dev/null)"
@@ -294,20 +358,40 @@ load_agents() {
         [[ "${id:0:1}" == '#' ]] && continue
         local st="${ST[$id]:-skip}"
         [[ -z "$st" ]] && st="skip"
-        IDS+=("$id"); NAMES+=("$name"); DESCS+=("$desc"); STATES+=("$st")
+        # desc 支持双语:清单里写成 "中文|English";没有 | 就两边用同一串,
+        # 这样老清单不用改也能跑。
+        local dzh="$desc" den="$desc"
+        if [[ "$desc" == *'|'* ]]; then
+            dzh="${desc%%|*}"
+            den="${desc#*|}"
+        fi
+        IDS+=("$id"); NAMES+=("$name"); STATES+=("$st")
+        DESC_ZH+=("$dzh"); DESC_EN+=("$den")
         # 宽度用纯 bash 算(零 fork)。这里如果用 $(disp_w ...) 就是
         # 19 × 2 = 38 次外部进程,实测 34 ms/次 ≈ 1.3 秒。
         _dw "$name";  NAME_W+=("$_W")
-        _dw "$desc";  DESC_W+=("$_W")
     done < "$LIST"
     sort_by_state
+    apply_lang          # 由当前语言挑 desc 并算宽度
     count_states
+}
+
+# 按当前语言把 DESCS / DESC_W 填好(`l` 切换语言后调它,不用重读清单)
+apply_lang() {
+    DESCS=(); DESC_W=()
+    local i d
+    for i in "${!IDS[@]}"; do
+        if [[ "$LANG_CUR" == 'en' ]]; then d="${DESC_EN[$i]:-}"; else d="${DESC_ZH[$i]:-}"; fi
+        DESCS+=("$d")
+        _dw "$d"; DESC_W+=("$_W")
+    done
+    return 0
 }
 
 # ── 按就绪程度重排 ──────────────────────────────────────────────────
 # 清单里十几个 agent,绝大多数没装。不排序的话列表就是一整片红色 ✗,
 # 真正能用的埋在中间。这里把能用的排到前面:
-#     ✓ 就绪 → ● 已安装 → ⚠ 缺 Key → ─ 无需检查 → ✗ 未安装
+#     ✓ 就绪 → ● 已安装 → ○ 缺 API → ─ 无需检查 → ✗ 未安装
 #
 # 实现用「按等级分桶」而不是比较排序:等级只有 5 种,扫 5 遍数组即可,
 # 而且天然稳定(同等级内保持清单原顺序)。
@@ -338,22 +422,23 @@ sort_by_state() {
         done
     done
 
-    local -a n_ids=() n_names=() n_descs=() n_states=() n_nw=() n_dw=()
+    # 双语 desc 也要跟着重排;DESCS/DESC_W 由 apply_lang 事后生成,这里不动
+    local -a n_ids=() n_names=() n_states=() n_nw=() n_dzh=() n_den=()
     local k
     for k in "${order[@]}"; do
-        n_ids+=("${IDS[$k]}");      n_names+=("${NAMES[$k]}")
-        n_descs+=("${DESCS[$k]}");  n_states+=("${STATES[$k]}")
-        n_nw+=("${NAME_W[$k]}");    n_dw+=("${DESC_W[$k]}")
+        n_ids+=("${IDS[$k]}");   n_names+=("${NAMES[$k]}")
+        n_states+=("${STATES[$k]}"); n_nw+=("${NAME_W[$k]}")
+        n_dzh+=("${DESC_ZH[$k]:-}"); n_den+=("${DESC_EN[$k]:-}")
     done
-    IDS=("${n_ids[@]}"); NAMES=("${n_names[@]}"); DESCS=("${n_descs[@]}")
-    STATES=("${n_states[@]}"); NAME_W=("${n_nw[@]}"); DESC_W=("${n_dw[@]}")
+    IDS=("${n_ids[@]}"); NAMES=("${n_names[@]}"); STATES=("${n_states[@]}")
+    NAME_W=("${n_nw[@]}"); DESC_ZH=("${n_dzh[@]}"); DESC_EN=("${n_den[@]}")
 }
 
-mark()       { case "$1" in ok) printf '✓';; installed) printf '●';; needkey) printf '⚠';; missing) printf '✗';; *) printf '·';; esac; }
+mark()       { case "$1" in ok) printf '✓';; installed) printf '●';; needkey) printf '○';; missing) printf '✗';; *) printf '·';; esac; }
 mark_color() { case "$1" in ok) printf '%s' "$C_OK";; installed) printf '%s' "$C_INST";; needkey) printf '%s' "$C_WARN";; missing) printf '%s' "$C_BAD";; *) printf '%s' "$C_MUT";; esac; }
 # label 的显示宽度只有五种取值,预先算好,避免每帧每行都调 wc
-label()      { case "$1" in ok) printf '就绪';; installed) printf '已安装';; needkey) printf '缺 Key';; missing) printf '未安装';; *) printf '—';; esac; }
-label_w()    { case "$1" in ok) printf '4';; installed) printf '6';; needkey) printf '6';; missing) printf '6';; *) printf '1';; esac; }
+label()      { _t "${1:-skip}"; printf '%s' "$_T"; }
+label_w()    { _state_label_w "${1:-skip}"; printf '%s' "$_LW"; }
 
 # ── logo:按终端尺寸自动选档(方案 A:半块字符)────────────────────
 #
@@ -379,7 +464,7 @@ LEFT_PAD=0; CW=0; ROW_W=0; AGENT_TOP=0; FOOTER_TOP=0
 TOP=''; BLANK=''; SEP=''; SEP_TOP=''; SEP_BOT=''; HDR=''; FOOT=''; BOTTOM=''; PAD=''
 KEYHINT=''; KEY_W=0; KEY_SHORT=''; KEY_SHORT_W=0; KEY_MINI=''; KEY_MINI_W=0
 TALLY=''; TALLY_W=0
-# 状态统计(页脚右侧显示「就绪 2 / 缺 Key 1 / 未安装 6」),只在重载清单时算一次
+# 状态统计(页脚右侧显示「✓2 ○1 ✗6」),只在重载清单时算一次
 N_OK=0; N_INST=0; N_WARN=0; N_MISS=0; N_SKIP=0
 count_states() {
     N_OK=0; N_INST=0; N_WARN=0; N_MISS=0; N_SKIP=0
@@ -590,15 +675,20 @@ compute_layout() {
 #   19 个 agent 时就是 38 条 × 4 = 152 次 fork ≈ 2.1 秒,
 #   再加上下面的 pad/trunc,启动要 7 秒才出菜单。
 #   改成「函数只赋值到全局变量」后,函数调用不 fork,这段变成零开销。
-_MK=''; _MC=''; _LB=''; _LW=0
+_MK=''; _MC=''; _LB=''; _LW=0; _ST=''
 _set_state_style() {
     case "$1" in
-        ok)        _MK='✓'; _MC="$C_OK";   _LB='就绪';   _LW=4 ;;
-        installed) _MK='●'; _MC="$C_INST"; _LB='已安装'; _LW=6 ;;
-        needkey)   _MK='⚠'; _MC="$C_WARN"; _LB='缺 Key'; _LW=6 ;;
-        missing)   _MK='✗'; _MC="$C_BAD";  _LB='未安装'; _LW=6 ;;
-        *)         _MK='·'; _MC="$C_MUT";  _LB='—';      _LW=1 ;;
+        ok)        _MK='✓'; _MC="$C_OK";   _ST=ok ;;
+        installed) _MK='●'; _MC="$C_INST"; _ST=installed ;;
+        # 「缺 API」不是错误也不是拦路虎:本体已经在盘里,插上就能进,
+        # 进去之后 agent 自己会引导登录/填 key(每家都有免费额度)。
+        # 所以用中性的空心圆 ○ 而不是警告三角 ⚠,文案也说清"缺的是 API"。
+        needkey)   _MK='○'; _MC="$C_WARN"; _ST=needkey ;;
+        missing)   _MK='✗'; _MC="$C_BAD";  _ST=missing ;;
+        *)         _MK='·'; _MC="$C_MUT";  _ST=skip ;;
     esac
+    _t "$_ST"; _LB="$_T"          # 文字走文案表(中文/英文)
+    _state_label_w "$_ST"          # 宽度跟着语言变,右对齐才不会歪
 }
 
 # ── 生成单行字符串(只在 build_frame 时调用)──────────────────────────
@@ -781,11 +871,19 @@ build_frame() {
     done
 
     # ── 页脚素材:左侧键位提示,右侧状态统计 + 当前/总数 ──────────────
-    # 键位提示预生成两档(完整/精简),窄终端自动降级,绝不撑破右边框。
-    KEYHINT="${C_ACC}↑↓${C_MUT} 选择   ${C_ACC}Enter${C_MUT} 进入   ${C_ACC}r${C_MUT} 刷新   ${C_ACC}?${C_MUT} 帮助   ${C_ACC}q${C_MUT} 退出"
-    _dw '↑↓ 选择   Enter 进入   r 刷新   ? 帮助   q 退出'; KEY_W=$_W
-    KEY_SHORT="${C_ACC}↑↓${C_MUT} 选择  ${C_ACC}Enter${C_MUT} 进入  ${C_ACC}r${C_MUT} 刷新  ${C_ACC}?${C_MUT} 帮助"
-    _dw '↑↓ 选择  Enter 进入  r 刷新  ? 帮助'; KEY_SHORT_W=$_W
+    # 键位提示预生成三档(完整/精简/极简),窄终端自动降级,绝不撑破右边框。
+    # 文案全部走语言表:中文 52 列、英文 55 列,都在降级链里自适应。
+    local k_sel k_enter k_ref k_help k_quit
+    _t key_sel;     k_sel="$_T"
+    _t key_enter;   k_enter="$_T"
+    _t key_refresh; k_ref="$_T"
+    _t key_help;    k_help="$_T"
+    _t key_quit;    k_quit="$_T"
+
+    KEYHINT="${C_ACC}↑↓${C_MUT} ${k_sel}   ${C_ACC}Enter${C_MUT} ${k_enter}   ${C_ACC}r${C_MUT} ${k_ref}   ${C_ACC}?${C_MUT} ${k_help}   ${C_ACC}q${C_MUT} ${k_quit}"
+    _dw "↑↓ ${k_sel}   Enter ${k_enter}   r ${k_ref}   ? ${k_help}   q ${k_quit}"; KEY_W=$_W
+    KEY_SHORT="${C_ACC}↑↓${C_MUT} ${k_sel}  ${C_ACC}Enter${C_MUT} ${k_enter}  ${C_ACC}r${C_MUT} ${k_ref}  ${C_ACC}?${C_MUT} ${k_help}"
+    _dw "↑↓ ${k_sel}  Enter ${k_enter}  r ${k_ref}  ? ${k_help}"; KEY_SHORT_W=$_W
     # 第三档:极窄终端只剩「怎么操作」的最少信息
     KEY_MINI="${C_MUT}↑↓ Enter r ? q"
     _dw '↑↓ Enter r ? q'; KEY_MINI_W=$_W
@@ -796,7 +894,7 @@ build_frame() {
     TALLY=''; local tally_plain=''
     (( N_OK ))   && { TALLY+="${C_OK}✓${N_OK}${C_MUT} ";   tally_plain+="✓${N_OK} "; }
     (( N_INST )) && { TALLY+="${C_INST}●${N_INST}${C_MUT} "; tally_plain+="●${N_INST} "; }
-    (( N_WARN )) && { TALLY+="${C_WARN}⚠${N_WARN}${C_MUT} "; tally_plain+="⚠${N_WARN} "; }
+    (( N_WARN )) && { TALLY+="${C_WARN}○${N_WARN}${C_MUT} "; tally_plain+="○${N_WARN} "; }
     (( N_MISS )) && { TALLY+="${C_BAD}✗${N_MISS}${C_MUT} "; tally_plain+="✗${N_MISS} "; }
     TALLY="${TALLY% }"
     tally_plain="${tally_plain% }"
@@ -805,29 +903,47 @@ build_frame() {
 
 # 页脚按当前选择重算(纯内建,零 fork)
 #
-# 可见结构:空格 + 键位提示 + 间隙 + 状态统计 + 空格 + 当前/总数 = ROW_W
-# 宽度不够时按顺序降级(统计 → 精简键位 → 去掉键位),保证右边框永远对齐。
+# 可见结构:空格 + 键位提示 + [提醒] + 间隙 + 状态统计 + 空格 + 当前/总数 = ROW_W
+# 宽度不够时按「统计 → 键位(短/极简/去掉) → 提醒」的顺序降级,右边框永远对齐。
+#
+# 关于「提醒」:选中一个本体已装但还没配 API 的 agent 时,页脚插一句
+# 「未配 API · 按 Enter 直接进」。用户的场景是经常换机器,每台都要接自己的
+# API key;而每家 agent 都有免费额度、进去后自己会引导登录 —— 所以这里只是
+# 提醒「这台机器还没配」,绝不是拦路虎。提醒的优先级高于状态统计:
+# 统计是锦上添花,提醒是本次操作的关键预期。
 build_footer() {
     local sel="$1"
     local pos="$(( sel + 1 ))/${#IDS[@]}"
     # 内容区宽度 = CW-2 = ROW_W+2(两条边框之间);再扣掉两侧各一个空格
-    # 和 pos 本身,剩下的才是「键位提示 + 状态统计」能用的体积。
+    # 和 pos 本身,剩下的才是「键位提示 + 提醒 + 状态统计」能用的体积。
     local avail=$(( ROW_W + 2 - 3 - ${#pos} ))   # pos 是纯 ASCII,字符数即列数
     (( avail < 1 )) && avail=1
+    local room=$(( avail - 1 )); (( room < 0 )) && room=0   # 间隙永远至少留 1 列
 
     local keys="$KEYHINT" kw="$KEY_W"
     local tally="$TALLY"  tw="$TALLY_W"
 
-    # 依次降级:统计 → 精简键位 → 极简键位 → 只留位置 —— 永不撑破右边框
-    if (( kw + 1 + tw > avail )); then tally=''; tw=0; fi
-    if (( kw > avail )); then keys="$KEY_SHORT"; kw="$KEY_SHORT_W"; fi
-    if (( kw + 1 + tw > avail )); then tally=''; tw=0; fi
-    if (( kw > avail )); then keys="$KEY_MINI"; kw="$KEY_MINI_W"; fi
-    if (( kw > avail )); then keys=''; kw=0; fi
+    local hint='' hw=0
+    if [[ "${STATES[$sel]:-}" == 'needkey' ]]; then
+        _t hint_noapi
+        hint=" ${C_WARN}${_T}${C_RST}"
+        _dw " ${_T}"; hw=$_W
+    fi
 
-    local gap=$(( avail - kw - tw )); (( gap < 1 )) && gap=1
+    local need=$(( kw + hw + tw ))
+    # 依次让位:统计 → 键位(短) → 统计 → 键位(极简) → 键位(去掉) → 提醒
+    if (( need > room && tw > 0 )); then tally=''; tw=0; need=$(( kw + hw )); fi
+    if (( need > room && kw > 0 )); then keys="$KEY_SHORT"; kw="$KEY_SHORT_W"; need=$(( kw + hw + tw )); fi
+    if (( need > room && tw > 0 )); then tally=''; tw=0; need=$(( kw + hw )); fi
+    if (( need > room && kw > 0 )); then keys="$KEY_MINI"; kw="$KEY_MINI_W"; need=$(( kw + hw + tw )); fi
+    if (( need > room && tw > 0 )); then tally=''; tw=0; need=$(( kw + hw )); fi
+    if (( need > room && kw > 0 )); then keys=''; kw=0; need=$(( hw + tw )); fi
+    if (( need > room && tw > 0 )); then tally=''; tw=0; need=$hw; fi
+    if (( need > room && hw > 0 )); then hint=''; hw=0; need=0; fi
+
+    local gap=$(( avail - kw - hw - tw )); (( gap < 1 )) && gap=1
     local fp; printf -v fp '%*s' "$gap" ''
-    FOOT="${PAD}${C_MUT}│${C_RST} ${keys}${fp}${tally} ${C_MUT}${pos}${C_RST} ${C_MUT}│${C_RST}"$'\n'
+    FOOT="${PAD}${C_MUT}│${C_RST} ${keys}${hint}${fp}${tally} ${C_MUT}${pos}${C_RST} ${C_MUT}│${C_RST}"$'\n'
 }
 
 # ── 整屏绘制 ────────────────────────────────────────────────────────
@@ -869,15 +985,37 @@ row_at() {
 show_help() {
     local w=$(( CW - 8 )); (( w > 62 )) && w=62; (( w < 26 )) && w=26
     local inner=$(( w - 2 ))
-    local -a body=(
-        '↑↓ / j k   移动              Home / End  首行 / 末行'
-        'PgUp/PgDn  翻页              Enter       启动选中项'
-        'r          重新探测状态      ?           本帮助'
-        'q / Esc    退出启动器'
-        ''
-        '✓ 就绪   ● 已安装   ⚠ 缺 Key'
-        '✗ 未安装  · 无需检查'
-    )
+    # 帮助正文按语言整段切换(逐行翻译更难对齐,整段更可控)
+    local -a body
+    if [[ "$LANG_CUR" == 'en' ]]; then
+        body=(
+            '↑↓ / j k   move              Home / End  first / last'
+            'PgUp/PgDn  page              Enter       launch selected'
+            'r          re-scan statuses ?           this help'
+            'l          switch language   q / Esc     quit'
+            ''
+            '✓ Ready      = API configured'
+            '○ No API     = body is on this drive, still runs'
+            '               the agent asks you to log in / paste a key'
+            '● Installed  = no credential probe declared'
+            '✗ Missing    = body not on this machine'
+            '· No check'
+        )
+    else
+        body=(
+            '↑↓ / j k   移动              Home / End  首行 / 末行'
+            'PgUp/PgDn  翻页              Enter       启动选中项'
+            'r          重新探测状态      ?           本帮助'
+            'l          切换中英文        q / Esc     退出启动器'
+            ''
+            '✓ 就绪 = 已配好 API'
+            '○ 缺 API = 本体已在盘里,照样能进'
+            '           进去后按 agent 提示登录/填 key'
+            '● 已安装 = 未声明可查的凭据'
+            '✗ 未安装 = 这台机器上没有本体'
+            '· 无需检查'
+        )
+    fi
     # 竖排放不下就自尾向前砍行(优先保留键位说明)
     local maxrows=$(( ROWS - 6 )); (( maxrows < 4 )) && maxrows=4
     while (( ${#body[@]} + 2 > maxrows && ${#body[@]} > 1 )); do
@@ -983,7 +1121,7 @@ main_loop() {
             quit_clean; return 130          # stdin 关闭(被管道调用等)
         fi
 
-        local moved=0 refresh=0 help=0 quit=0
+        local moved=0 refresh=0 help=0 quit=0 lang=0
         case "$k" in
             $'\e')
                 # 方向键/Home/End/PgUp/PgDn 都是 ESC [ …,单独 Esc = 退出。
@@ -1013,6 +1151,7 @@ main_loop() {
             G)   sel=$(( n - 1 ));             moved=1 ;;
             r|R) refresh=1 ;;
             '?') help=1 ;;
+            l|L) lang=1 ;;
             q|Q) quit=1 ;;
             ''|$'\n'|$'\r')
                 printf '%s%s' "$C_SHOW" "$C_RST"
@@ -1021,6 +1160,20 @@ main_loop() {
         esac
 
         if (( quit )); then quit_clean; return 130; fi
+
+        # `l` 切换中英文:改语言 → 存下选择(跟着盘走)→ 按新文案重排整屏。
+        # 状态词宽度两种语言不同(就绪=4 / Ready=5),所以必须重算布局,
+        # 不能只重绘文字。
+        if (( lang )); then
+            if [[ "$LANG_CUR" == 'zh' ]]; then LANG_CUR='en'; else LANG_CUR='zh'; fi
+            printf '%s\n' "$LANG_CUR" > "$LANG_FILE" 2>/dev/null || true
+            apply_lang
+            compute_layout
+            build_frame
+            draw_menu "$sel"
+            shown=$sel
+            continue
+        fi
 
         if (( help )); then
             show_help
@@ -1081,11 +1234,20 @@ main_loop() {
 # --list / --help 直接写 stdout(这些是给人或管道看的,不是 UI)
 NO_SPLASH=0
 DUMP=0
+DUMP_SEL=0
 case "${1:-}" in
     --list)      bash "$CHECK"; exit 0 ;;
     --help|-h)   sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --no-splash) NO_SPLASH=1 ;;
-    --dump)      DUMP=1; NO_SPLASH=1 ;;   # 纯文本整屏,给 selftest / 文档用
+    # --dump [N]  纯文本整屏,选中第 N 项(默认 0);给 selftest / 文档用
+    # --dump-all  把所有选中态各画一遍,用 "===== N =====" 分隔。
+    #             为什么要它:页脚在选中「缺 API」项时会多一句提醒,
+    #             只画 sel=0 的回归测试根本走不到那条分支。
+    --dump)
+        DUMP=1; NO_SPLASH=1
+        DUMP_SEL="${2:-0}"
+        [[ "$DUMP_SEL" =~ ^[0-9]+$ ]] || DUMP_SEL=0 ;;
+    --dump-all)  DUMP=2; NO_SPLASH=1 ;;
     # 逐行量显示宽度:读 stdin,输出 "<宽度>\t<原行>"。
     # 供 selftest.sh 校验宽度引擎(_dw)与 wc -L 是否一致 —— 这是第 16 条坑
     # (无 UTF-8 locale 时 ${#s} 数字节)的守门员。
@@ -1100,7 +1262,7 @@ esac
 load_agents
 [[ ${#IDS[@]} -eq 0 ]] && { printf 'agentbox: 清单里没有可用 agent\n' >&2; exit 2; }
 
-# --dump:不带任何 ANSI 地把一屏画到 stdout,然后退出。
+# --dump / --dump-all:不带任何 ANSI 地把画面打到 stdout,然后退出。
 # 这样回归测试可以不依赖 PTY,只用 COLUMNS/LINES 就能逐格比对。
 if (( DUMP )); then
     C_BRAND=''; C_ACC=''; C_FG=''; C_MUT=''; C_DIM=''
@@ -1109,7 +1271,17 @@ if (( DUMP )); then
     pick_banner
     compute_layout
     build_frame
-    draw_menu 0
+    if (( DUMP == 2 )); then
+        for (( _s=0; _s<${#IDS[@]}; _s++ )); do
+            printf '===== %d =====\n' "$_s"
+            draw_menu "$_s"
+            printf '\n'
+        done
+    else
+        (( DUMP_SEL >= ${#IDS[@]} )) && DUMP_SEL=$(( ${#IDS[@]} - 1 ))
+        (( DUMP_SEL < 0 )) && DUMP_SEL=0
+        draw_menu "$DUMP_SEL"
+    fi
     exit 0
 fi
 

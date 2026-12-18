@@ -28,6 +28,16 @@ REL='resources/app/node_modules/@deepseek-ai/dsh/lib/bin.js'
 
 _found=''
 
+# 0) 包内便携版 **桌面版** 优先。
+#    盘上 DSH\ 是一整套桌面版(App\ + data\),它的数据目录里有且只有 desktop
+#    profile —— 用 CLI 的 --profile web 起不来(EADDRINUSE 只是表象,根本原因是
+#    盘内没有 web profile)。正确入口是它自带的引导器:启动便携版.bat → .ps1,
+#    它会把 DSH_HOME 指到盘内 data\(技能、会话、设置全在盘里,不碰宿主 ~\.dsh),
+#    拉起来之后 3 秒存活校验就返回,不会阻塞菜单。
+_PORTABLE_BAT=""
+for cand in "$HUB_DIR/../DSH/启动便携版.bat" "$HUB_DIR/dsh/启动便携版.bat"; do
+    [[ -f "$cand" ]] && { _PORTABLE_BAT="$cand"; break; }
+done
 # 1) 环境变量
 if [[ -n "${DSH_BIN:-}" && -f "${DSH_BIN:-}" ]]; then
     _found="$DSH_BIN"
@@ -77,6 +87,11 @@ fi
 # ── 输出 ────────────────────────────────────────────────────────────
 case "${1:-}" in
     --probe|--print)
+        # 有包内便携版桌面版也算"就绪" —— 这也是最该走的那条路
+        if [[ -n "$_PORTABLE_BAT" ]]; then
+            printf '%s\n' "$_PORTABLE_BAT"
+            exit 0
+        fi
         if [[ -n "$_found" ]]; then
             printf '%s\n' "$_found"
             exit 0
@@ -102,5 +117,34 @@ if [[ -z "$_found" ]]; then
     exit 1
 fi
 
-# 不写死 profile —— 让清单决定,这里只负责启动
-exec node "$_found" "${@:---profile web}"
+# 默认参数:没有实参时补 --profile web(网页端)。
+# ⚠ 这里踩过一个隐蔽的坑:原来写的是
+#      exec node "$_found" "${@:---profile web}"
+#   —— 加引号后 bash 把 "--profile web" 当成**一个参数**传下去,
+#   于是 DSH CLI 收到的 profile 名是整串,判定为"没给 profile",
+#   直接报 `error: --profile <name> is required` 并 exit 1
+#   (TUI 里看到的就是「点了 DSH 立刻退出」)。
+#   正确做法是用 set -- 补成两个独立参数。
+#   --port 0 让系统自己挑空闲端口:这台机器上可能已经有一个 DSH 在跑并占着
+#   3080,固定端口会直接 EADDRINUSE 启动失败(实测报错原文:
+#   `Failed plugins (1): webserver (required) ... listen EADDRINUSE 127.0.0.1:3080`)。
+#   用 0 之后永远起得来,CLI 会把实际地址打印出来并顺手打开浏览器。
+# 包内便携版桌面版:交给它自己的引导器(中文文件名在 Git Bash 下用 cmd //c 调,
+# 实测可行:启动器会打印「数据目录: <盘>\DSH\data」并做 3 秒存活校验)。
+if [[ -n "$_PORTABLE_BAT" ]]; then
+    _pdir="$(dirname -- "$_PORTABLE_BAT")"
+    # ⚠ 关键:必须清掉 ELECTRON_RUN_AS_NODE。
+    #   DSH 桌面版自己就是 Electron 应用,它派生出来的 shell(以及从它的终端里
+    #   再启动的任何东西)都会继承 ELECTRON_RUN_AS_NODE=1。带着这个变量去启动
+    #   另一个 Electron 主程序,主程序会退化成 Node 运行时 ——
+    #   不建窗口、不写日志、静默 exit 0,表现就是「点 DSH 没反应/闪一下」。
+    #   实测:同一个 exe,带变量 = 0 个窗口进程;清掉 = 5 个进程 + 窗口正常加载。
+    #   env -u 是最干净的做法,不依赖调用方是谁。
+    ( cd -- "$_pdir" && env -u ELECTRON_RUN_AS_NODE cmd //c "启动便携版.bat" )
+    exit $?
+fi
+
+if (( $# == 0 )); then
+    set -- --profile web --port 0
+fi
+exec node "$_found" "$@"

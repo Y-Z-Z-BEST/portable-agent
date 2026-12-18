@@ -165,6 +165,56 @@ check_size() {
     case "$last"  in *╰*╯) ok ;; *) bad "底边框不完整:$last"  ;; esac
 }
 
+# ── 3) 逐个选中态:页脚「缺 API 提醒」那条分支单独验宽度 ──────────────
+# 为什么要单独测:页脚在选中「缺 API」项时会多插一句提醒,那是唯一会改变
+# 页脚宽度的分支;只画 sel=0 的话根本走不到,断了也测不出来。
+# --dump-all 一次进程画出所有选中态,这里逐块看「页脚行 + 底边框行」。
+check_selections() {
+    local cols="$1" rows="$2"
+    local cw pad expect maxw
+    cw=$(expected_cw "$cols")
+    pad=$(( (cols - cw) / 2 )); (( pad < 0 )) && pad=0
+    expect=$(( cw + pad ))
+    printf '── %dx%d 逐选中态(覆盖页脚提醒分支)──\n' "$cols" "$rows"
+
+    local out
+    out=$(cd "$HERE" && COLUMNS="$cols" LINES="$rows" "$BASH_BIN" "$TUI" --dump-all 2>&1)
+    [[ -z "$out" ]] && { bad "--dump-all 无输出"; return; }
+
+    # 先做一次全局快检:任何一行超宽都会让最大行宽变大
+    maxw=$(printf '%s\n' "$out" | wc -L)
+    if (( maxw > expect )); then bad "--dump-all 最大行宽 $maxw > $expect"; else ok; fi
+
+    local line n=0 blk=0 n_blocks=0
+    local -a buf=()
+    _block_check() {   # 处理一个选中态块:取末尾两行(页脚 / 底边框)
+        local cnt=${#buf[@]}
+        (( cnt < 2 )) && { bad "选中态 $blk 行数不足"; return; }
+        local foot="${buf[$(( cnt - 2 ))]}" bottom="${buf[$(( cnt - 1 ))]}"
+        local wf wb
+        wf=$(printf '%s\n' "$foot"   | wc -L)
+        wb=$(printf '%s\n' "$bottom" | wc -L)
+        if (( wf == expect )); then ok; else bad "选中态 $blk 页脚宽 $wf ≠ $expect"; fi
+        if (( wb == expect )); then ok; else bad "选中态 $blk 底边框宽 $wb ≠ $expect"; fi
+        case "$bottom" in *╰*╯) ok ;; *) bad "选中态 $blk 底边框不完整:$bottom" ;; esac
+        n_blocks=$(( n_blocks + 1 ))
+    }
+
+    while IFS= read -r line; do
+        if [[ "$line" == '====='*'=====' ]]; then
+            (( n > 0 )) && _block_check
+            blk=$(( blk + 1 )); buf=(); n=0
+            continue
+        fi
+        [[ -z "${line// /}" ]] && continue
+        buf+=("$line"); n=$(( n + 1 ))
+    done <<< "$out"
+    (( n > 0 )) && _block_check
+
+    if (( n_blocks == 0 )); then bad "--dump-all 没有解析出任何选中态"; fi
+    dim "覆盖 $n_blocks 个选中态"
+}
+
 # ── main ────────────────────────────────────────────────────────────
 [[ -r "$TUI" ]] || { printf 'selftest: 找不到 %s\n' "$TUI" >&2; exit 1; }
 
@@ -172,18 +222,30 @@ printf '══════ YZZ TUI 版面自检 ══════\n'
 check_width_engine "自动补 UTF-8 locale" || true
 check_degraded
 
-if (( $# == 2 )); then
-    check_size "$1" "$2"
-else
-    # 超宽 / 常规 / 卡在 100 列上限 / 窄屏 / 极窄
-    for pair in 160x40 120x30 100x30 96x30 80x24 60x20 46x20 40x15 30x12 24x10; do
-        check_size "${pair%x*}" "${pair#*x}"
-    done
-fi
+# 两种语言都要过:英文状态词比中文长(Ready 5 / Installed 9 / Missing 7),
+# 页面右对齐与页脚降级链在英文下才是真考验。用 YZZ_LANG 强制,结果可复现。
+for lang in zh en; do
+    export YZZ_LANG="$lang"
+    printf '\n──── 语言:%s ────\n' "$lang"
+    if (( $# == 2 )); then
+        check_size "$1" "$2"
+        check_selections "$1" "$2"
+    else
+        # 超宽 / 常规 / 卡在 100 列上限 / 窄屏 / 极窄
+        for pair in 160x40 120x30 100x30 96x30 80x24 60x20 46x20 40x15 30x12 24x10; do
+            check_size "${pair%x*}" "${pair#*x}"
+        done
+        # 选中态(页脚提醒)在两个代表性宽度上覆盖:标准 120 列 + 窄屏 80 列
+        check_selections 120 30
+        check_selections 80 24
+    fi
+done
+unset YZZ_LANG
 
 printf '\n══════ 结果:%d 通过,%d 失败 ══════\n' "$PASS" "$FAIL"
 if (( FAIL == 0 )); then
-    printf '✅ 版面硬指标全部满足:每行宽 = CW + LEFT_PAD、边框完整、未超终端高度。\n'
+    printf '✅ 版面硬指标全部满足:每行宽 = CW + LEFT_PAD、边框完整、未超终端高度、%s。\n' \
+           '中英双语各自逐块验过'
 else
     exit 1
 fi
